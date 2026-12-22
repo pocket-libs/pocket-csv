@@ -1,4 +1,5 @@
 CC      ?= cc
+CXX     ?= c++
 CFLAGS  ?= -O2 -g -std=c99 -Wall -Wextra
 SAN      = -fsanitize=address,undefined -fno-omit-frame-pointer
 BUILD    = build
@@ -12,7 +13,7 @@ $(BUILD):
 $(BUILD)/api: tests/api.c pocketcsv.h | $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) $< -o $@
 $(BUILD)/cxx: tests/api.c pocketcsv.h | $(BUILD)
-	c++ -O1 -x c++ -std=c++11 -Wall $< -o $@
+	$(CXX) -O1 -x c++ -std=c++11 -Wall $< -o $@
 $(BUILD)/dump: tests/dump.c pocketcsv.h | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 $(BUILD)/bench: tests/bench.c pocketcsv.h | $(BUILD)

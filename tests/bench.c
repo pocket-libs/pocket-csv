@@ -1,4 +1,5 @@
 /* tests/bench.c <file>...: how fast PocketCSV reads them (row by row, & all at once) */
+#define _POSIX_C_SOURCE 199309L
 #define PC_IMPLEMENTATION
 #include "../pocketcsv.h"
 #include <stdio.h>
