@@ -152,7 +152,8 @@ typedef struct pc_writer {
 
 PC_API void  pc_writer_init(pc_writer *w, const pc_options *o);
 /* a field - quoted, if it has to be (a separator, a quote, a line break, or
- * spaces at either end, in it) */
+ * spaces at either end, in it; or if it's empty & the only one in its row:
+ * that'd be a blank line) */
 PC_API void  pc_write_field(pc_writer *w, const char *s, size_t len);
 PC_API void  pc_end_row(pc_writer *w);
 /* what's been written (NUL-terminated, malloc'ed: free() it) - NULL: out of
@@ -211,7 +212,7 @@ static void pc__setup(pc_reader *rd, char *text, size_t len, const pc_options *o
     memset(rd, 0, sizeof *rd);
     rd->o = o ? *o : pc_defaults();
     rd->text = rd->at = rd->line_at = text;
-    rd->end = text + len;
+    rd->end = len ? text + len : text;
     rd->line = 1;
 }
 
@@ -293,7 +294,7 @@ PC_DEF int pc_next_row(pc_reader *rd) {
     for (;;) {
         char *start;
         size_t len;
-        if (rd->o.skip_space) while (p < end && (*p == ' ' || *p == '\t')) p++;
+        if (rd->o.skip_space) while (p < end && (*p == ' ' || *p == '\t') && *p != sep) p++;
         if (q && p < end && *p == q) {
             /* quoted: up to the closing quote - unquoted in place */
             char *open = p;
@@ -399,18 +400,26 @@ PC_DEF pc_doc *pc_parse(const char *text, size_t len, const pc_options *o, pc_er
     doc->fields = (const char **)PC_MALLOC(fcap * sizeof(char *));
     doc->lengths = (size_t *)PC_MALLOC(fcap * sizeof(size_t));
     doc->rows = (size_t *)PC_MALLOC((rcap + 1) * sizeof(size_t));
-    doc->rows[0] = 0;
+    if (doc->fields && doc->lengths && doc->rows) doc->rows[0] = 0;
+    else rd.err.msg = "out of memory";
     while ((r = pc_next_row(&rd)) > 0) {
         if (doc->nfields + rd.count > fcap) {
+            const char **f;
+            size_t *l;
             while (doc->nfields + rd.count > fcap) fcap *= 2;
-            doc->fields = (const char **)PC_REALLOC((void *)doc->fields, fcap * sizeof(char *));
-            doc->lengths = (size_t *)PC_REALLOC(doc->lengths, fcap * sizeof(size_t));
+            f = (const char **)PC_REALLOC((void *)doc->fields, fcap * sizeof(char *));
+            if (f) doc->fields = f;
+            l = f ? (size_t *)PC_REALLOC(doc->lengths, fcap * sizeof(size_t)) : NULL;
+            if (!l) { r = pc__fail(&rd, rd.at, "out of memory"); break; }
+            doc->lengths = l;
         }
         if (doc->nrows == rcap) {
+            size_t *rows;
             rcap *= 2;
-            doc->rows = (size_t *)PC_REALLOC(doc->rows, (rcap + 1) * sizeof(size_t));
+            rows = (size_t *)PC_REALLOC(doc->rows, (rcap + 1) * sizeof(size_t));
+            if (!rows) { r = pc__fail(&rd, rd.at, "out of memory"); break; }
+            doc->rows = rows;
         }
-        if (!doc->fields || !doc->lengths || !doc->rows) { r = -1; rd.err.msg = "out of memory"; break; }
         memcpy((void *)(doc->fields + doc->nfields), rd.fields, rd.count * sizeof(char *));
         memcpy(doc->lengths + doc->nfields, rd.lengths, rd.count * sizeof(size_t));
         doc->nfields += rd.count;
@@ -511,6 +520,12 @@ PC_DEF void pc_write_field(pc_writer *w, const char *s, size_t len) {
 }
 
 PC_DEF void pc_end_row(pc_writer *w) {
+    const char q = w->o.quote;
+    /* (just an empty field: it'd be a blank line - & skipped, when read) */
+    if (q && !w->o.keep_blank && w->rowStarted && (!w->len || w->buf[w->len - 1] == '\n') && pc__room(w, 2)) {
+        w->buf[w->len++] = q;
+        w->buf[w->len++] = q;
+    }
     if (w->o.crlf) { if (pc__room(w, 2)) { w->buf[w->len++] = '\r'; w->buf[w->len++] = '\n'; } }
     else if (pc__room(w, 1)) w->buf[w->len++] = '\n';
     w->rowStarted = 0;
@@ -519,8 +534,9 @@ PC_DEF void pc_end_row(pc_writer *w) {
 PC_DEF char *pc_writer_finish(pc_writer *w, size_t *len) {
     char *b;
     if (w->failed || !pc__room(w, 0)) {
+        pc_options o = w->o;
         PC_FREE(w->buf);
-        pc_writer_init(w, &w->o);
+        pc_writer_init(w, &o);
         if (len) *len = 0;
         return NULL;
     }
